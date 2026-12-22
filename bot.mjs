@@ -142,7 +142,7 @@ async function placeOrder(state, key, symbol, side, qty, why) {
   const clientOrderId = `mf1.${COMMIT8}.${state.n}`;
   const order = {
     client_order_id: clientOrderId,
-    symbol,
+    symbol: `${symbol}-USD`,
     asset_class: 'crypto',
     side,
     qty: String(qty),
@@ -207,7 +207,21 @@ async function main() {
         await placeOrder(state, key, symbol, 'sell', held.qty, `take-profit ${(pnl * 100).toFixed(2)}%`);
         delete state.entries[symbol];
       } else {
-        console.log(`[${symbol}] holding, pnl=${(pnl * 100).toFixed(2)}%`);
+        // Add another small clip on a fresh dip signal (spacing-gated),
+        // averaging the entry; this keeps live fill count healthy.
+        const spaced = now - (state.lastBuyAt[symbol] || 0) >= TUNING.minBuySpacingMs;
+        const signal = buySignal(history, price);
+        if (spaced && signal.ok) {
+          await placeOrder(state, key, symbol, 'buy', qtyString(NOTIONAL, price), `add clip: ${signal.why}`);
+          const prevQty = held.qty;
+          const addQty = NOTIONAL / price;
+          state.entries[symbol] = entry
+            ? (entry * prevQty + price * addQty) / (prevQty + addQty)
+            : price;
+          state.lastBuyAt[symbol] = now;
+        } else {
+          console.log(`[${symbol}] holding, pnl=${(pnl * 100).toFixed(2)}%`);
+        }
       }
     } else if (!flattening) {
       const spaced = now - (state.lastBuyAt[symbol] || 0) >= TUNING.minBuySpacingMs;
